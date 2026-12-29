@@ -1,0 +1,40 @@
+﻿name: CloudBox CI/CD
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate backend dependencies & syntax
+        run: |
+          pip install -r backend/requirements.txt
+          python -m py_compile backend/main.py backend/docker_mgr.py
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build React frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Docker images
+        run: |
+          docker build -t cloudbox-backend:latest ./backend
+          docker build -t cloudbox-frontend:latest ./frontend
