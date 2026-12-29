@@ -7,7 +7,7 @@ from docker.errors import NotFound, APIError, ImageNotFound
 
 from docker_mgr import manager
 
-app = FastAPI(title="CloudBox Container Manager", version="1.0.0")
+app = FastAPI(title="CloudBox Container Manager", version="1.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,14 +26,16 @@ class CreateContainerRequest(BaseModel):
     host_port: Optional[int] = None
     container_port: Optional[int] = None
     command: Optional[str] = None
+    env: Optional[dict[str, str]] = None
+
+
+class ExecRequest(BaseModel):
+    command: str
 
 
 @app.get("/api/health")
 def health():
-    return {
-        "status": "online",
-        "docker_connected": manager.is_connected(),
-    }
+    return {"status": "online", "docker_connected": manager.is_connected()}
 
 
 @app.get("/api/containers")
@@ -57,6 +59,7 @@ def create_container(req: CreateContainerRequest):
             mem_limit_mb=req.mem_limit_mb,
             ports=ports,
             command=req.command.strip() if req.command else None,
+            env=req.env,
         )
         return {"container": created}
     except ImageNotFound as e:
@@ -65,6 +68,18 @@ def create_container(req: CreateContainerRequest):
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
+
+
+@app.post("/api/containers/{container_id}/exec")
+def container_exec(container_id: str, req: ExecRequest):
+    if not req.command.strip():
+        raise HTTPException(status_code=400, detail="Command cannot be empty.")
+    try:
+        return manager.exec_command(container_id, req.command.strip())
+    except NotFound:
+        raise HTTPException(status_code=404, detail="Container not found.")
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/api/containers/{container_id}/{action}")
@@ -78,6 +93,22 @@ def container_action(container_id: str, action: str):
         raise HTTPException(status_code=404, detail="Container not found.")
     except APIError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@app.get("/api/images")
+def list_images():
+    try:
+        return {"images": manager.list_images()}
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@app.post("/api/system/prune")
+def prune_system():
+    try:
+        return manager.prune_system()
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
 

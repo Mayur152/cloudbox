@@ -1,5 +1,5 @@
 ﻿import docker
-from docker.errors import DockerException, NotFound, APIError
+from docker.errors import DockerException
 
 
 class DockerManager:
@@ -65,6 +65,7 @@ class DockerManager:
         mem_limit_mb: int = 256,
         ports: dict | None = None,
         command: str | None = None,
+        env: dict | None = None,
     ) -> dict:
         if not self.is_connected():
             raise RuntimeError("Docker Desktop is not running or unreachable.")
@@ -77,6 +78,7 @@ class DockerManager:
             "name": name or None,
             "ports": ports or {},
             "command": command or None,
+            "environment": env or None,
         }
         if nano_cpus:
             kwargs["nano_cpus"] = nano_cpus
@@ -104,6 +106,43 @@ class DockerManager:
             raise ValueError(f"Unsupported action: {action}")
         c.reload()
         return self._format_container(c)
+
+    def exec_command(self, container_id: str, cmd: str) -> dict:
+        if not self.is_connected():
+            raise RuntimeError("Docker Desktop is not running or unreachable.")
+        c = self.client.containers.get(container_id)
+        if c.status != "running":
+            raise RuntimeError("Container must be running to execute commands.")
+        res = c.exec_run(["sh", "-c", cmd], demux=False)
+        output = res.output.decode("utf-8", errors="replace") if res.output else ""
+        return {"exit_code": res.exit_code, "output": output}
+
+    def list_images(self) -> list[dict]:
+        if not self.is_connected():
+            raise RuntimeError("Docker Desktop is not running or unreachable.")
+        images = self.client.images.list()
+        result = []
+        for img in images:
+            tags = img.tags or ["<none>:<none>"]
+            size_mb = round((img.attrs.get("Size") or 0) / (1024 * 1024), 1)
+            result.append({
+                "id": img.short_id.replace("sha256:", ""),
+                "tags": tags,
+                "size_mb": size_mb,
+            })
+        return result
+
+    def prune_system(self) -> dict:
+        if not self.is_connected():
+            raise RuntimeError("Docker Desktop is not running or unreachable.")
+        c_res = self.client.containers.prune()
+        i_res = self.client.images.prune(filters={"dangling": True})
+        reclaimed_bytes = (c_res.get("SpaceReclaimed") or 0) + (i_res.get("SpaceReclaimed") or 0)
+        return {
+            "containers_deleted": len(c_res.get("ContainersDeleted") or []),
+            "images_deleted": len(i_res.get("ImagesDeleted") or []),
+            "reclaimed_mb": round(reclaimed_bytes / (1024 * 1024), 2),
+        }
 
     def get_stats(self, container_id: str) -> dict:
         if not self.is_connected():
